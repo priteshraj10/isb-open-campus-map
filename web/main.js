@@ -468,6 +468,16 @@ async function fetchWithProgress(url, onP) {
   return out.buffer;
 }
 
+// Hosts that can't serve .bin get the same bytes as base64 text (scene.b64.txt).
+const SCENE_EXT = window.SCENE_EXT || 'bin';
+function decodeScene(buf) {
+  if (SCENE_EXT === 'bin') return buf;
+  const s = atob(new TextDecoder().decode(buf).trim());
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out.buffer;
+}
+
 async function loadCampus(id, fromBuffers) {
   const cfg = campuses.find((c) => c.id === id) || campuses[0];
   stopTour();
@@ -480,7 +490,7 @@ async function loadCampus(id, fromBuffers) {
     if (fromBuffers) ({ buf, meta } = fromBuffers);
     else {
       [buf, meta] = await Promise.all([
-        fetchWithProgress(`data/${cfg.id}/scene.bin`, (p) => ($('#bar').style.width = `${5 + p * 90}%`)),
+        fetchWithProgress(`data/${cfg.id}/scene.${SCENE_EXT}`, (p) => ($('#bar').style.width = `${5 + p * 90}%`)).then(decodeScene),
         fetch(`data/${cfg.id}/meta.json`).then((r) => r.json()),
       ]);
     }
