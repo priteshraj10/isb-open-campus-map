@@ -9,7 +9,7 @@ const istNow = () => {
 };
 const fmt = (t: number) => `${String(Math.floor(t) % 24).padStart(2, '0')}:${String(Math.round((t % 1) * 60) % 60).padStart(2, '0')}`;
 
-export function Dock({ ctl, touring, onAbout }: { ctl: RefObject<Controller | null>; touring: boolean; onAbout: () => void }) {
+export function Dock({ ctl, touring, onAbout, onUpdate }: { ctl: RefObject<Controller | null>; touring: boolean; onAbout: () => void; onUpdate: () => void }) {
   const [time, setTime] = useState(15.5);
   const [live, setLive] = useState(true);
   const [follow, setFollow] = useState(false);
@@ -46,6 +46,7 @@ export function Dock({ ctl, touring, onAbout }: { ctl: RefObject<Controller | nu
         <input type="range" min={0} max={23.75} step={0.25} value={time} aria-label="Time of day" onChange={(e) => { setFollow(false); setTime(+e.target.value); }} />
       </label>
       <button className="btn ghost" aria-pressed={follow} title="Follow the real time in Hyderabad" onClick={() => setFollow(!follow)}>Now</button>
+      <button className="btn ghost" title="Rebuild the map from the latest OpenStreetMap data" onClick={onUpdate}>Update map</button>
       <button className="btn ghost" onClick={onAbout}>About</button>
     </footer>
   );

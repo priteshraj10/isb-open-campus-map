@@ -59,9 +59,26 @@ impl Element {
     }
 }
 
+#[derive(Deserialize, Debug, Default)]
+pub struct Osm3s {
+    #[serde(default)]
+    pub timestamp_osm_base: Option<String>,
+}
+
 #[derive(Deserialize, Debug)]
 pub struct Doc {
     pub elements: Vec<Element>,
+    /// Overpass metadata: when the OpenStreetMap snapshot was taken.
+    #[serde(default)]
+    pub osm3s: Option<Osm3s>,
+}
+
+impl Doc {
+    pub fn timestamp(&self) -> Option<String> {
+        self.osm3s
+            .as_ref()
+            .and_then(|o| o.timestamp_osm_base.clone())
+    }
 }
 
 pub fn parse(json: &str) -> Result<Doc, String> {

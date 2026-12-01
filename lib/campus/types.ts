@@ -46,6 +46,20 @@ export interface Selection {
   osmUrl: string;
 }
 
+export interface RebuildResult {
+  ms: number;
+  stats: Stats;
+  timestamp: string | null;
+  diff: { added: string[]; removed: string[]; renamed: string[] };
+  bytes: number;
+}
+
+export interface DataInfo {
+  timestamp: string | null;
+  buildings: number;
+  source: string;
+}
+
 export interface Layers {
   traffic: boolean;
   trees: boolean;
@@ -74,6 +88,10 @@ export interface Controller {
   stopTour(): void;
   shareUrl(): string;
   screenshot(): Promise<Blob | null>;
-  rebuildFromOsm(text: string): Promise<{ ms: number; stats: Stats }>;
+  rebuildFromOsm(text: string, status?: (msg: string) => void, source?: string): Promise<RebuildResult>;
+  refreshFromOsm(status?: (msg: string) => void, signal?: AbortSignal): Promise<RebuildResult & { endpoint: string }>;
+  resetToPublished(): Promise<void>;
+  lastOsmBlob(): Blob | null;
+  dataInfo(): DataInfo | null;
   dispose(): void;
 }

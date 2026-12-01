@@ -109,3 +109,25 @@ code{font-size:12.5px;overflow-wrap:anywhere}
   .popover{right:62px;top:10px}
 }
 @media(prefers-reduced-motion:reduce){.lab,.pin,.loader,.bar i,.pin span{transition:none}}
+
+/* Update dialog */
+dialog.update{max-width:620px}
+.update .now{font-size:14px;color:var(--mute);margin:0 0 14px}
+.update .now b{color:var(--ink)}
+.update .actions{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.update .actions.end{justify-content:flex-end;margin:14px 0 0}
+.btn.primary{background:var(--accent);color:#fff}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.steps{list-style:none;margin:0 0 12px;padding:10px 12px;border-radius:10px;background:var(--soft);font-size:13.5px;display:flex;flex-direction:column;gap:4px}
+.steps li{display:flex;gap:8px;align-items:center}
+.steps li::before{content:"✓";color:#3f6b3a;font-weight:700;width:14px;text-align:center}
+.steps li.active::before{content:"";width:10px;height:10px;margin:0 2px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.result{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 6px}
+.result p{margin:0 0 8px}.result .big{font-size:15px}
+.diff{margin:0 0 8px;padding-left:18px;font-size:14px}.diff li{margin:2px 0}
+.add{color:#2f6b3a}.del{color:#a3362a}
+.err{color:#a3362a;background:light-dark(#fbe9e5,#3a1f1a);padding:10px 12px;border-radius:10px;font-size:14px}
+.how{font-size:13.5px;color:var(--mute);margin:8px 0 0}.how summary{cursor:pointer;font-weight:600;color:var(--ink);min-height:28px}
+.how p{margin:8px 0}
+@media(prefers-reduced-motion:reduce){.steps li.active::before{animation:none}}

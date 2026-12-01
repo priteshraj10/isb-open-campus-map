@@ -8,6 +8,7 @@ import { Toolbar } from './Toolbar';
 import { Dock } from './Dock';
 import { InfoCard } from './InfoCard';
 import { AboutDialog } from './AboutDialog';
+import { UpdateDialog } from './UpdateDialog';
 
 const campus = campuses[0] as unknown as CampusConfig;
 
@@ -25,6 +26,7 @@ export default function CampusMap() {
   const [touring, setTouring] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
   const bearingRef = useRef<HTMLElement>(null);
 
   const say = useCallback((msg: string, ms = 2600) => {
@@ -77,14 +79,15 @@ export default function CampusMap() {
       {measure && <p className="measure-out">{measure}</p>}
       <canvas ref={minimap} className="minimap" aria-label="Minimap: click to move there" title="Click to move there" />
       {selection && <InfoCard s={selection} onClose={() => ctl.current?.select(null)} onFly={() => ctl.current?.select(selection.index, true)} />}
-      <Dock ctl={ctl} touring={touring} onAbout={() => setAboutOpen(true)} />
+      <Dock ctl={ctl} touring={touring} onAbout={() => setAboutOpen(true)} onUpdate={() => setUpdateOpen(true)} />
       {loaded && (
         <p className="live-stats">
           {loaded.traffic.people ?? 0} people · {loaded.traffic.cars ?? 0} cars · {loaded.traffic.bikes ?? 0} two-wheelers
         </p>
       )}
       {toast && <p className="toast" role="status">{toast}</p>}
-      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} ctl={ctl} />
+      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} onUpdate={() => { setAboutOpen(false); setUpdateOpen(true); }} />
+      <UpdateDialog open={updateOpen} onClose={() => setUpdateOpen(false)} ctl={ctl} origin={campus.origin} />
       <div className={`loader${progress.p >= 1 && !error ? ' done' : ''}`}>
         <div className="bar"><i style={{ width: `${Math.round(progress.p * 100)}%` }} /></div>
         <span id="loadtxt">{error ? `Couldn't open the map: ${error}` : progress.text}</span>

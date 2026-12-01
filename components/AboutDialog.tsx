@@ -1,29 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { Controller } from '@/lib/campus/types';
+import { useEffect, useRef } from 'react';
 
-export function AboutDialog({ open, onClose, ctl }: { open: boolean; onClose: () => void; ctl: RefObject<Controller | null> }) {
+export function AboutDialog({ open, onClose, onUpdate }: { open: boolean; onClose: () => void; onUpdate: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [msg, setMsg] = useState('Runs the same Rust engine in your browser via WebAssembly. Export data with scripts/fetch_osm.py.');
-
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) d.showModal();
     if (!open && d.open) d.close();
   }, [open]);
-
-  const rebuild = async (file?: File) => {
-    if (!file || !ctl.current) return;
-    try {
-      setMsg('Loading the Rust engine…');
-      const { ms, stats } = await ctl.current.rebuildFromOsm(await file.text());
-      setMsg(`Rebuilt ${stats.buildings} buildings, ${stats.trees.toLocaleString()} trees and a ${stats.network_edges.toLocaleString()}-edge traffic network in ${ms.toFixed(0)} ms.`);
-    } catch (e) {
-      setMsg(`Couldn't rebuild: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
 
   return (
     <dialog ref={ref} onClose={onClose}>
@@ -37,11 +23,8 @@ export function AboutDialog({ open, onClose, ctl }: { open: boolean; onClose: ()
         <li>Click a building or a pin for details · click the minimap to jump</li>
       </ul>
       <div className="rebuild">
-        <label className="btn">
-          Rebuild from an OSM file
-          <input type="file" accept=".json,application/json" hidden onChange={(e) => rebuild(e.target.files?.[0])} />
-        </label>
-        <span>{msg}</span>
+        <button className="btn" onClick={onUpdate}>Update the map</button>
+        <span>Pull the latest OpenStreetMap data and rebuild the campus right here, using the same Rust engine compiled to WebAssembly.</span>
       </div>
       <p className="small">
         Unofficial project, not affiliated with or endorsed by the Indian School of Business. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, ODbL 1.0. Missing something? Add it on OpenStreetMap and it appears on the next rebuild. Source on <a href="https://github.com/priteshraj10/isb-open-campus-map" target="_blank" rel="noopener">GitHub</a>.

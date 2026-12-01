@@ -84,6 +84,8 @@ pub struct Scene {
     pub boundary: Vec<Vec<[f32; 2]>>,
     pub boundary_approximate: bool,
     pub stats: Stats,
+    /// When the OpenStreetMap data was captured (from Overpass), if known.
+    pub osm_timestamp: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -96,6 +98,7 @@ struct Meta<'a> {
     boundary: &'a [Vec<[f32; 2]>],
     boundary_approximate: bool,
     stats: &'a Stats,
+    osm_timestamp: Option<&'a str>,
 }
 
 impl Scene {
@@ -109,6 +112,7 @@ impl Scene {
             boundary: &self.boundary,
             boundary_approximate: self.boundary_approximate,
             stats: &self.stats,
+            osm_timestamp: self.osm_timestamp.as_deref(),
         })
         .unwrap_or_default()
     }

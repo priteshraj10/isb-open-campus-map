@@ -221,7 +221,10 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
         walls
     };
     let roof = hex(&cfg.roof);
-    let mut sc = Scene::default();
+    let mut sc = Scene {
+        osm_timestamp: doc.timestamp(),
+        ..Scene::default()
+    };
     let mut rng = Rng(cfg.seed);
 
     // Campus outline
@@ -900,6 +903,17 @@ mod tests {
         let s = build(r#"{"elements":[]}"#, &cfg()).unwrap();
         let b = pack(&s);
         assert_eq!(&b[0..4], b"ISB2");
+    }
+
+    #[test]
+    fn keeps_the_osm_timestamp() {
+        let s = build(
+            r#"{"osm3s":{"timestamp_osm_base":"2026-12-01T09:19:29Z"},"elements":[]}"#,
+            &cfg(),
+        )
+        .unwrap();
+        assert_eq!(s.osm_timestamp.as_deref(), Some("2026-12-01T09:19:29Z"));
+        assert!(s.meta_json(&cfg()).contains("2026-12-01T09:19:29Z"));
     }
 
     #[test]
