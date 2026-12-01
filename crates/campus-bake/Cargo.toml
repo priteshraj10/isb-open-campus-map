@@ -1,0 +1,11 @@
+[package]
+name = "campus-bake"
+description = "Bake an ISB campus from OpenStreetMap into an open glTF dataset."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+campus-core = { path = "../campus-core" }
+serde.workspace = true
+serde_json.workspace = true

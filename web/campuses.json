@@ -1,0 +1,182 @@
+[
+  {
+    "id": "hyderabad",
+    "name": "ISB Hyderabad",
+    "place": "Gachibowli, Hyderabad, Telangana",
+    "data": "data/osm/hyderabad.json",
+    "origin": [
+      17.435205,
+      78.339968
+    ],
+    "boundary": "w159299915",
+    "walls": [
+      "#b9855f",
+      "#c4906a",
+      "#a8735a",
+      "#c9a27f",
+      "#b07a5e"
+    ],
+    "roof": "#9e9a92",
+    "seed": 11,
+    "tree_density": 1.0,
+    "views": [
+      {
+        "name": "Overview",
+        "target": [
+          -90,
+          0,
+          60
+        ],
+        "distance": 1150,
+        "pitch": 50,
+        "yaw": -25
+      },
+      {
+        "name": "Academic Centre",
+        "osm": "r4853123",
+        "distance": 260,
+        "pitch": 32,
+        "yaw": -40
+      },
+      {
+        "name": "Student Village 1",
+        "osm": "w1349496536",
+        "distance": 280,
+        "pitch": 38,
+        "yaw": 20
+      },
+      {
+        "name": "Student Village 2",
+        "osm": "w1349496535",
+        "distance": 260,
+        "pitch": 38,
+        "yaw": -70
+      },
+      {
+        "name": "Student Village 3",
+        "osm": "w1349496538",
+        "distance": 260,
+        "pitch": 38,
+        "yaw": -110
+      },
+      {
+        "name": "Student Village 4",
+        "osm": "w1349499372",
+        "distance": 260,
+        "pitch": 38,
+        "yaw": 150
+      },
+      {
+        "name": "Recreation Centre & Pool",
+        "osm": "w342255856",
+        "distance": 180,
+        "pitch": 30,
+        "yaw": 60
+      },
+      {
+        "name": "Executive Housing",
+        "osm": "w413523351",
+        "distance": 220,
+        "pitch": 34,
+        "yaw": -150
+      }
+    ],
+    "campus_ground": "#b9bf8a"
+  },
+  {
+    "id": "mohali",
+    "name": "ISB Mohali",
+    "place": "Knowledge City, Sector 81, Mohali, Punjab",
+    "data": "data/osm/mohali.json",
+    "origin": [
+      30.6685,
+      76.7265
+    ],
+    "boundary_hull": [
+      "w620259748",
+      "w620259750",
+      "w620259753",
+      "w620259755",
+      "w620259757",
+      "w1026263834",
+      "w1131691695",
+      "w1124077391",
+      "w1124077392",
+      "w1171301223",
+      "w1171301224",
+      "w1171301225",
+      "w1171301226",
+      "w1171301228",
+      "w1278405633",
+      "w1278405634",
+      "w1278405635",
+      "w1278412056",
+      "w1278412057",
+      "w1278412658",
+      "w1278413258",
+      "w1278413261",
+      "w1278416673",
+      "w1102828876",
+      "w1102828880",
+      "w1102828881"
+    ],
+    "boundary_buffer": 30,
+    "walls": [
+      "#a0563f",
+      "#ad6247",
+      "#94503b",
+      "#b9765a"
+    ],
+    "roof": "#8f8b84",
+    "seed": 23,
+    "tree_density": 1.0,
+    "note": "ISB Mohali's buildings are not in OpenStreetMap yet, so only its roads, parking and sports pitches appear. The campus outline is approximated from those mapped roads.",
+    "views": [
+      {
+        "name": "Overview",
+        "target": [
+          -110,
+          0,
+          -40
+        ],
+        "distance": 1050,
+        "pitch": 52,
+        "yaw": -20
+      },
+      {
+        "name": "Campus core",
+        "target": [
+          30,
+          0,
+          -60
+        ],
+        "distance": 420,
+        "pitch": 42,
+        "yaw": -35
+      },
+      {
+        "name": "Sports pitches",
+        "target": [
+          -35.7,
+          0,
+          114.0
+        ],
+        "distance": 200,
+        "pitch": 34,
+        "yaw": 30
+      },
+      {
+        "name": "Parking & west gate",
+        "target": [
+          -308.5,
+          0,
+          -23.1
+        ],
+        "distance": 240,
+        "pitch": 38,
+        "yaw": -80
+      }
+    ],
+    "campus_ground": "#c2bf92"
+  }
+]

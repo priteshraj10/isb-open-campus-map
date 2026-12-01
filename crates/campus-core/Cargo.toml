@@ -1,0 +1,11 @@
+[package]
+name = "campus-core"
+description = "Turns OpenStreetMap campus data into 3D meshes (buildings, ground, roads, trees)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+earcutr.workspace = true

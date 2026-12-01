@@ -1,0 +1,5 @@
+/target
+/web/pkg
+/dataset
+*.log
+.DS_Store
