@@ -6,7 +6,7 @@ members = ["crates/campus-core", "crates/campus-wasm", "crates/campus-bake"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/OWNER/isb-open-campus-map"
+repository = "https://github.com/priteshraj10/isb-open-campus-map"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
