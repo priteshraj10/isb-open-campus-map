@@ -1,22 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "echo 'no npm install needed'",
-  "buildCommand": "bash scripts/vercel-build.sh",
-  "outputDirectory": "web",
-  "cleanUrls": true,
+  "framework": "nextjs",
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build:all",
+  "outputDirectory": "out",
   "headers": [
-    {
-      "source": "/data/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600, stale-while-revalidate=86400" }]
-    },
-    {
-      "source": "/vendor/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
-    },
-    {
-      "source": "/pkg/(.*).wasm",
-      "headers": [{ "key": "Content-Type", "value": "application/wasm" }]
-    }
+    { "source": "/data/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600, stale-while-revalidate=86400" }] },
+    { "source": "/pkg/(.*).wasm", "headers": [{ "key": "Content-Type", "value": "application/wasm" }] }
   ]
 }

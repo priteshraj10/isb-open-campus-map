@@ -1,5 +1,11 @@
 /target
-/web/pkg
 /dataset
+/node_modules
+/.next
+/out
+/public/pkg
+*.tsbuildinfo
+next-env.d.ts
 *.log
 .DS_Store
+.vercel

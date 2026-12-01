@@ -1,4 +1,4 @@
-name: Build and deploy
+name: CI and GitHub Pages
 
 on:
   push:
@@ -20,32 +20,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
 
       - name: Test the Rust engine
         run: cargo test --workspace --release
 
-      - name: Bake campus scenes (Rust, native)
-        run: cargo run --release -p campus-bake -- web/campuses.json --web web/data --out dataset
+      - name: Build Rust (bake + WebAssembly)
+        run: bash scripts/build-rust.sh
 
-      - name: Build the WebAssembly engine
+      - name: Install and type-check
+        run: npm ci && npm run typecheck
+
+      - name: Build the Next.js site for GitHub Pages
+        run: npm run build
+        env:
+          NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
+
+      - name: Open dataset zip
         run: |
-          curl -sSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
-          wasm-pack build crates/campus-wasm --release --target web --out-dir ../../web/pkg --no-typescript
-          rm -f web/pkg/.gitignore web/pkg/package.json
+          cargo run --release -p campus-bake -- config/campuses.json --out dataset
+          cd dataset && zip -qr ../out/hyderabad-dataset.zip hyderabad
 
-      - name: Package the open dataset
-        run: |
-          cd dataset && for c in */; do zip -qr "../web/${c%/}-dataset.zip" "$c"; done
-
+      - run: touch out/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: web
+          path: out
 
   deploy:
     if: github.event_name != 'pull_request'

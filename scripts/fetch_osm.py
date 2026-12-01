@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Download fresh OpenStreetMap data for each campus in web/campuses.json.
+"""Download fresh OpenStreetMap data for each campus in config/campuses.json.
 
     python3 scripts/fetch_osm.py            # all campuses
-    python3 scripts/fetch_osm.py mohali     # one campus
 
 Writes data/osm/<id>.json in Overpass `out geom` format, which the Rust engine reads.
-Then rebuild the viewer bundle with:  cargo run --release -p campus-bake -- web/campuses.json --web web/data
+Then rebuild the viewer bundle with:  cargo run --release -p campus-bake -- config/campuses.json --web public/data
 """
 import json, sys, time, urllib.parse, urllib.request
 from pathlib import Path
@@ -17,7 +16,7 @@ ENDPOINTS = [
     "https://overpass.private.coffee/api/interpreter",
 ]
 # Area fetched around each campus origin (metres north/south, east/west).
-HALF = {"hyderabad": (950, 1100), "mohali": (900, 1000)}
+HALF = {"hyderabad": (950, 1100)}
 
 def bbox(lat, lon, dn, de):
     import math
@@ -51,7 +50,7 @@ def fetch(q):
     raise SystemExit("All Overpass endpoints failed; try again later.")
 
 def main():
-    campuses = json.loads((ROOT / "web/campuses.json").read_text())
+    campuses = json.loads((ROOT / "config/campuses.json").read_text())
     want = set(sys.argv[1:])
     for c in campuses:
         if want and c["id"] not in want:

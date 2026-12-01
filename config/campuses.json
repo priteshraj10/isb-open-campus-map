@@ -1,0 +1,139 @@
+[
+  {
+    "id": "hyderabad",
+    "name": "ISB Hyderabad",
+    "place": "Gachibowli, Hyderabad, Telangana",
+    "data": "data/osm/hyderabad.json",
+    "origin": [
+      17.435205,
+      78.339968
+    ],
+    "boundary": "w159299915",
+    "walls": [
+      "#b77b58",
+      "#c08664",
+      "#a96f52",
+      "#c49a78",
+      "#b4805f"
+    ],
+    "roof": "#d9d2c3",
+    "seed": 11,
+    "tree_density": 1.0,
+    "views": [
+      {
+        "name": "Overview",
+        "target": [
+          -90,
+          0,
+          60
+        ],
+        "distance": 1150,
+        "pitch": 50,
+        "yaw": -25
+      },
+      {
+        "name": "Academic Centre",
+        "osm": "r4853123",
+        "distance": 300,
+        "pitch": 36,
+        "yaw": -40
+      },
+      {
+        "name": "Atrium & Auditorium",
+        "osm": "r4853123-drum",
+        "distance": 150,
+        "pitch": 30,
+        "yaw": 20
+      },
+      {
+        "name": "Student Village 1",
+        "osm": "w1349496536",
+        "distance": 280,
+        "pitch": 38,
+        "yaw": 20
+      },
+      {
+        "name": "Student Village 2",
+        "osm": "w1349496535",
+        "distance": 260,
+        "pitch": 38,
+        "yaw": -70
+      },
+      {
+        "name": "Student Village 3",
+        "osm": "w1349496538",
+        "distance": 260,
+        "pitch": 38,
+        "yaw": -110
+      },
+      {
+        "name": "Student Village 4",
+        "osm": "w1349499372",
+        "distance": 260,
+        "pitch": 38,
+        "yaw": 150
+      },
+      {
+        "name": "Recreation Centre & Pool",
+        "osm": "w342255856",
+        "distance": 190,
+        "pitch": 32,
+        "yaw": 60
+      },
+      {
+        "name": "ISB Lake",
+        "target": [
+          -70,
+          0,
+          300
+        ],
+        "distance": 330,
+        "pitch": 34,
+        "yaw": -160
+      },
+      {
+        "name": "Executive Housing",
+        "osm": "w413523351",
+        "distance": 220,
+        "pitch": 34,
+        "yaw": -150
+      }
+    ],
+    "campus_ground": "#b9bf8a",
+    "levels": [
+      {
+        "id": "r4853123",
+        "levels": 4
+      },
+      {
+        "name_contains": "SV",
+        "levels": 4
+      },
+      {
+        "name_contains": "Executive Housing",
+        "levels": 4
+      },
+      {
+        "name_contains": "Faculty Housing",
+        "levels": 3
+      },
+      {
+        "name_contains": "Housing Tower",
+        "levels": 8
+      }
+    ],
+    "names": {
+      "w342269069": "ISB Lake"
+    },
+    "landmarks": [
+      {
+        "osm": "r4853123",
+        "name": "Atrium & Auditorium",
+        "radius_frac": 0.92,
+        "height": 24,
+        "dome": true
+      }
+    ],
+    "boulders": 0.12
+  }
+]

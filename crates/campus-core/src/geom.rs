@@ -238,6 +238,15 @@ impl Mesh {
     /// Vertical walls for a ring from y0 to y1. UVs carry metres along the wall and height,
     /// which the viewer's shader turns into window rows.
     pub fn walls(&mut self, ring: &[P2], y0: f32, y1: f32, c: [f32; 3]) {
+        self.walls_uv(ring, y0, y1, c, false)
+    }
+
+    /// Walls without the window pattern (parapets, drums' upper rims).
+    pub fn walls_flagged(&mut self, ring: &[P2], y0: f32, y1: f32, c: [f32; 3]) {
+        self.walls_uv(ring, y0, y1, c, true)
+    }
+
+    fn walls_uv(&mut self, ring: &[P2], y0: f32, y1: f32, c: [f32; 3], plain: bool) {
         let n = ring.len();
         let mut u = 0.0f32;
         for i in 0..n {
@@ -250,10 +259,11 @@ impl Mesh {
             }
             let nn = [-dz / len, 0.0, dx / len];
             let (ax, az, bx, bz) = (a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32);
-            let i0 = self.v([ax, y0, az], nn, c, [u, y0]);
-            let i1 = self.v([bx, y0, bz], nn, c, [u + len, y0]);
-            let i2 = self.v([bx, y1, bz], nn, c, [u + len, y1]);
-            let i3 = self.v([ax, y1, az], nn, c, [u, y1]);
+            let uv = |uu: f32, vv: f32| if plain { [-2.0, -2.0] } else { [uu, vv] };
+            let i0 = self.v([ax, y0, az], nn, c, uv(u, y0));
+            let i1 = self.v([bx, y0, bz], nn, c, uv(u + len, y0));
+            let i2 = self.v([bx, y1, bz], nn, c, uv(u + len, y1));
+            let i3 = self.v([ax, y1, az], nn, c, uv(u, y1));
             self.tri(i0, i1, i2, nn);
             self.tri(i0, i2, i3, nn);
             u += len;
@@ -341,4 +351,104 @@ pub fn convex_hull(mut p: Vec<P2>) -> Vec<P2> {
     up.pop();
     lo.extend(up);
     lo
+}
+
+/// Unit direction of the longest edge of a ring (a good "main axis" for rectangles).
+pub fn principal_axis(r: &[P2]) -> P2 {
+    let mut best = (0.0, [1.0, 0.0]);
+    for i in 0..r.len() {
+        let (a, b) = (r[i], r[(i + 1) % r.len()]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let l = (dx * dx + dz * dz).sqrt();
+        if l > best.0 {
+            best = (l, [dx / l, dz / l]);
+        }
+    }
+    best.1
+}
+
+/// Extent of a ring along axis `u` and its perpendicular: (min_u, max_u, min_v, max_v).
+pub fn extent(r: &[P2], u: P2) -> [f64; 4] {
+    let v = [-u[1], u[0]];
+    let mut e = [f64::MAX, f64::MIN, f64::MAX, f64::MIN];
+    for p in r {
+        let a = p[0] * u[0] + p[1] * u[1];
+        let b = p[0] * v[0] + p[1] * v[1];
+        e[0] = e[0].min(a);
+        e[1] = e[1].max(a);
+        e[2] = e[2].min(b);
+        e[3] = e[3].max(b);
+    }
+    e
+}
+
+/// Point from axis coordinates (a along `u`, b along its perpendicular).
+pub fn from_axes(u: P2, a: f64, b: f64) -> P2 {
+    [u[0] * a - u[1] * b, u[1] * a + u[0] * b]
+}
+
+pub fn circle(c: P2, r: f64, n: usize) -> Vec<P2> {
+    (0..n)
+        .map(|i| {
+            let t = i as f64 / n as f64 * std::f64::consts::TAU;
+            [c[0] + r * t.cos(), c[1] + r * t.sin()]
+        })
+        .collect()
+}
+
+impl Mesh {
+    /// Hemispherical dome sitting at height `y0`, flattened to `h` tall.
+    pub fn dome(
+        &mut self,
+        c: P2,
+        r: f64,
+        y0: f32,
+        h: f32,
+        col: [f32; 3],
+        seg: usize,
+        rings: usize,
+    ) {
+        let mut rows: Vec<Vec<u32>> = Vec::new();
+        for j in 0..=rings {
+            let phi = j as f64 / rings as f64 * std::f64::consts::FRAC_PI_2;
+            let (rr, yy) = (r * phi.cos(), h as f64 * phi.sin());
+            let mut row = Vec::new();
+            for i in 0..seg {
+                let t = i as f64 / seg as f64 * std::f64::consts::TAU;
+                let (x, z) = (t.cos(), t.sin());
+                let n = [
+                    (x * phi.cos()) as f32,
+                    (phi.sin() * (r / h as f64).min(3.0)) as f32,
+                    (z * phi.cos()) as f32,
+                ];
+                let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                row.push(self.v(
+                    [
+                        (c[0] + rr * x) as f32,
+                        y0 + yy as f32,
+                        (c[1] + rr * z) as f32,
+                    ],
+                    [n[0] / l, n[1] / l, n[2] / l],
+                    col,
+                    [-2.0, -2.0],
+                ));
+            }
+            rows.push(row);
+        }
+        for j in 0..rings {
+            for i in 0..seg {
+                let (a, b) = (rows[j][i], rows[j][(i + 1) % seg]);
+                let (c2, d) = (rows[j + 1][i], rows[j + 1][(i + 1) % seg]);
+                let p = self.pos_of(a);
+                let out = [p[0] - c[0] as f32, 0.5, p[2] - c[1] as f32];
+                self.tri(a, b, d, out);
+                self.tri(a, d, c2, out);
+            }
+        }
+    }
+
+    pub fn pos_of(&self, i: u32) -> [f32; 3] {
+        let k = i as usize * 3;
+        [self.pos[k], self.pos[k + 1], self.pos[k + 2]]
+    }
 }

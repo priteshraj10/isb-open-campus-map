@@ -1,14 +1,59 @@
 //! campus-core: OpenStreetMap → 3D campus scene.
 //!
 //! Frame (same convention as the Stanford Open Campus Map): metres, +X east, +Y up,
-//! +Z south, origin at the campus `origin` given in the config, at ground level.
+//! +Z south, origin at the campus `origin` from the config, at ground level.
+//!
+//! Modules: [`osm`] reads Overpass JSON, [`style`] maps tags to looks, [`geom`] builds
+//! meshes, [`site`] answers "is this spot free?", [`network`] builds the traffic graph,
+//! [`decor`] places generated scenery, [`pack`] writes the viewer's binary.
 
+pub mod decor;
 pub mod geom;
+pub mod network;
 pub mod osm;
+pub mod pack;
+pub mod scene;
+pub mod site;
+pub mod style;
 
-use geom::{assemble_rings, bbox, seg_dist, Mesh, Poly, P2};
+pub use pack::pack;
+pub use scene::{BuildingInfo, Label, Poi, Scene, Stats};
+
+use decor::{Item, Rng};
+use geom::{assemble_rings, bbox, circle, normalize_ring, Poly, P2};
 use osm::{parse_len, Element, LatLon};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use style::{building_dims, hex, road_style, shade, Area, NET_WALK};
+
+// ------------------------------------------------------------------ config
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+pub struct LevelRule {
+    /// Matches when the building's OSM id equals this…
+    #[serde(default)]
+    pub id: Option<String>,
+    /// …or its name contains this text.
+    #[serde(default)]
+    pub name_contains: Option<String>,
+    pub levels: f32,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct Landmark {
+    /// OSM multipolygon whose first inner ring holds the landmark.
+    pub osm: String,
+    pub name: String,
+    /// Drum radius as a fraction of the inner ring's half width.
+    #[serde(default = "one")]
+    pub radius_frac: f64,
+    pub height: f32,
+    #[serde(default)]
+    pub dome: bool,
+}
+fn one() -> f64 {
+    1.0
+}
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct Config {
@@ -16,11 +61,10 @@ pub struct Config {
     pub name: String,
     /// [lat, lon] of the scene origin.
     pub origin: [f64; 2],
-    /// OSM relation/way id of the campus boundary, e.g. "r4853123".
+    /// OSM id of the mapped campus outline, e.g. "w159299915".
     #[serde(default)]
     pub boundary: Option<String>,
-    /// When the campus has no mapped outline: OSM ids whose convex hull (plus
-    /// `boundary_buffer` metres) approximates it. The viewer marks it as approximate.
+    /// When the outline isn't mapped: OSM ids whose convex hull (plus `boundary_buffer` metres) approximates it.
     #[serde(default)]
     pub boundary_hull: Vec<String>,
     #[serde(default = "default_buffer")]
@@ -30,14 +74,22 @@ pub struct Config {
     pub roof: String,
     #[serde(default = "default_seed")]
     pub seed: u64,
-    #[serde(default = "default_tree_density")]
+    #[serde(default = "one")]
     pub tree_density: f64,
     /// Ground colour inside the campus where OSM maps no land use.
     #[serde(default = "default_campus_ground")]
     pub campus_ground: String,
-}
-fn default_campus_ground() -> String {
-    "#c9c49a".into()
+    /// Estimated storeys for buildings OSM gives no height for.
+    #[serde(default)]
+    pub levels: Vec<LevelRule>,
+    /// Display names for unnamed OSM features (from public sources).
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
+    #[serde(default)]
+    pub landmarks: Vec<Landmark>,
+    /// Boulder clusters per 1000 m² of open campus ground.
+    #[serde(default)]
+    pub boulders: f64,
 }
 fn default_buffer() -> f64 {
     25.0
@@ -45,125 +97,15 @@ fn default_buffer() -> f64 {
 fn default_seed() -> u64 {
     7
 }
-fn default_tree_density() -> f64 {
-    1.0
+fn default_campus_ground() -> String {
+    "#bdb58a".into()
 }
 
-#[derive(Serialize, Clone, Debug)]
-pub struct BuildingInfo {
-    pub id: String,
-    pub name: Option<String>,
-    pub kind: String,
-    pub height: f32,
-    pub min_height: f32,
-    pub levels: Option<f32>,
-    pub center: [f32; 2],
-    pub area: f32,
-    pub bounds: [f32; 4],
-    /// Vertex and index ranges inside `Scene::buildings`.
-    pub vstart: u32,
-    pub vcount: u32,
-    pub istart: u32,
-    pub icount: u32,
-    pub tags: std::collections::BTreeMap<String, String>,
+pub fn config_from_json(s: &str) -> Result<Config, String> {
+    serde_json::from_str(s).map_err(|e| format!("config: {e}"))
 }
 
-#[derive(Serialize, Clone, Debug)]
-pub struct Label {
-    pub name: String,
-    pub kind: String,
-    pub pos: [f32; 3],
-    pub rank: f32,
-    pub building: Option<u32>,
-}
-
-#[derive(Serialize, Clone, Debug, Default)]
-pub struct Stats {
-    pub buildings: usize,
-    pub roads: usize,
-    pub areas: usize,
-    pub trees: usize,
-    pub osm_trees: usize,
-    pub triangles: usize,
-}
-
-#[derive(Default)]
-pub struct Scene {
-    pub buildings: Mesh,
-    /// For each building triangle, the index into `info`.
-    pub tri_owner: Vec<u32>,
-    pub ground: Mesh,
-    pub roads: Mesh,
-    /// Per tree: x, y, z, scale, kind (0 round, 1 columnar, 2 palm), tint (-1..1).
-    pub trees: Vec<f32>,
-    pub info: Vec<BuildingInfo>,
-    pub labels: Vec<Label>,
-    /// minx, minz, maxx, maxz of the area worth looking at.
-    pub bounds: [f32; 4],
-    pub boundary: Vec<Vec<[f32; 2]>>,
-    pub boundary_approximate: bool,
-    pub stats: Stats,
-}
-
-#[derive(Serialize)]
-pub struct Meta<'a> {
-    pub config: &'a Config,
-    pub buildings: &'a [BuildingInfo],
-    pub labels: &'a [Label],
-    pub bounds: [f32; 4],
-    pub boundary: &'a [Vec<[f32; 2]>],
-    pub boundary_approximate: bool,
-    pub stats: &'a Stats,
-}
-
-impl Scene {
-    pub fn meta_json(&self, cfg: &Config) -> String {
-        serde_json::to_string(&Meta {
-            config: cfg,
-            buildings: &self.info,
-            labels: &self.labels,
-            bounds: self.bounds,
-            boundary: &self.boundary,
-            boundary_approximate: self.boundary_approximate,
-            stats: &self.stats,
-        })
-        .unwrap_or_default()
-    }
-}
-
-// ---------------------------------------------------------------- helpers
-
-pub fn hex(s: &str) -> [f32; 3] {
-    let s = s.trim_start_matches('#');
-    let v = u32::from_str_radix(s, 16).unwrap_or(0x888888);
-    [
-        ((v >> 16) & 255) as f32 / 255.0,
-        ((v >> 8) & 255) as f32 / 255.0,
-        (v & 255) as f32 / 255.0,
-    ]
-}
-fn shade(c: [f32; 3], k: f32) -> [f32; 3] {
-    [
-        (c[0] * k).min(1.0),
-        (c[1] * k).min(1.0),
-        (c[2] * k).min(1.0),
-    ]
-}
-
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
-    }
-}
-fn hash01(id: i64, salt: u64) -> f32 {
-    let mut r = Rng((id as u64).wrapping_mul(31).wrapping_add(salt));
-    r.next() as f32
-}
+// ------------------------------------------------------------------ projection
 
 struct Frame {
     lat0: f64,
@@ -193,234 +135,6 @@ impl Frame {
     }
 }
 
-/// Uniform grid for "is anything blocking this spot?" queries.
-struct Grid {
-    b: [f64; 4],
-    cell: f64,
-    nx: usize,
-    nz: usize,
-    polys: Vec<Vec<u32>>,
-    segs: Vec<Vec<u32>>,
-}
-impl Grid {
-    fn new(b: [f64; 4], cell: f64) -> Self {
-        let nx = (((b[2] - b[0]) / cell).ceil() as usize).max(1);
-        let nz = (((b[3] - b[1]) / cell).ceil() as usize).max(1);
-        Grid {
-            b,
-            cell,
-            nx,
-            nz,
-            polys: vec![Vec::new(); nx * nz],
-            segs: vec![Vec::new(); nx * nz],
-        }
-    }
-    fn cells(&self, bb: [f64; 4]) -> Vec<usize> {
-        let c =
-            |v: f64, o: f64, n: usize| (((v - o) / self.cell).floor().max(0.0) as usize).min(n - 1);
-        let (x0, x1) = (c(bb[0], self.b[0], self.nx), c(bb[2], self.b[0], self.nx));
-        let (z0, z1) = (c(bb[1], self.b[1], self.nz), c(bb[3], self.b[1], self.nz));
-        let mut out = Vec::new();
-        for z in z0..=z1 {
-            for x in x0..=x1 {
-                out.push(z * self.nx + x);
-            }
-        }
-        out
-    }
-    fn cell(&self, p: P2) -> Option<usize> {
-        if p[0] < self.b[0] || p[1] < self.b[1] || p[0] >= self.b[2] || p[1] >= self.b[3] {
-            return None;
-        }
-        let x = ((p[0] - self.b[0]) / self.cell) as usize;
-        let z = ((p[1] - self.b[1]) / self.cell) as usize;
-        Some(z.min(self.nz - 1) * self.nx + x.min(self.nx - 1))
-    }
-}
-
-struct Road {
-    line: Vec<P2>,
-    w: f64,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Area {
-    Campus,
-    Dirt,
-    Grass,
-    Wood,
-    Pitch,
-    Track,
-    Paved,
-    Rock,
-    Water,
-    Pool,
-}
-impl Area {
-    fn of(e: &Element) -> Option<Area> {
-        let t = |k| e.tag(k).unwrap_or("");
-        if e.is("leisure", "swimming_pool") {
-            return Some(Area::Pool);
-        }
-        if t("natural") == "water"
-            || !t("water").is_empty()
-            || matches!(t("landuse"), "reservoir" | "basin")
-        {
-            return Some(Area::Water);
-        }
-        if matches!(t("leisure"), "pitch" | "stadium" | "sports_centre")
-            && !e.tags.contains_key("building")
-        {
-            return Some(if t("sport") == "athletics" {
-                Area::Track
-            } else {
-                Area::Pitch
-            });
-        }
-        if t("leisure") == "track" {
-            return Some(Area::Track);
-        }
-        if matches!(t("natural"), "wood" | "scrub" | "heath")
-            || matches!(t("landuse"), "forest" | "orchard" | "plant_nursery")
-        {
-            return Some(Area::Wood);
-        }
-        if matches!(
-            t("landuse"),
-            "grass" | "meadow" | "recreation_ground" | "village_green" | "greenfield" | "farmland"
-        ) || matches!(
-            t("leisure"),
-            "park" | "garden" | "golf_course" | "playground" | "common"
-        ) || matches!(t("natural"), "grassland")
-        {
-            return Some(Area::Grass);
-        }
-        if matches!(t("natural"), "bare_rock" | "rock" | "scree") {
-            return Some(Area::Rock);
-        }
-        if t("amenity") == "parking"
-            || matches!(t("area:highway"), "")
-                && t("highway") == "pedestrian"
-                && e.is("area", "yes")
-            || t("landuse") == "garages"
-        {
-            return Some(Area::Paved);
-        }
-        if matches!(t("landuse"), "construction" | "brownfield" | "quarry") {
-            return Some(Area::Dirt);
-        }
-        if matches!(
-            t("amenity"),
-            "university" | "college" | "school" | "research_institute"
-        ) || t("landuse") == "education"
-        {
-            return Some(Area::Campus);
-        }
-        None
-    }
-    fn style(self) -> (f32, [f32; 3]) {
-        match self {
-            Area::Campus => (0.02, hex("#cfc3a2")),
-            Area::Dirt => (0.03, hex("#c9a77c")),
-            Area::Grass => (0.05, hex("#86ad5c")),
-            Area::Wood => (0.06, hex("#5f8c3f")),
-            Area::Rock => (0.07, hex("#a59a8a")),
-            Area::Pitch => (0.08, hex("#6aa84f")),
-            Area::Track => (0.09, hex("#c0654a")),
-            Area::Paved => (0.10, hex("#a8a49c")),
-            Area::Water => (0.12, hex("#4d8fbd")),
-            Area::Pool => (0.13, hex("#3fb0d8")),
-        }
-    }
-    /// Trees per 1000 m² when scattering.
-    fn tree_density(self) -> f64 {
-        match self {
-            Area::Wood => 9.0,
-            Area::Grass => 1.6,
-            Area::Campus => 2.6,
-            Area::Dirt => 0.3,
-            _ => 0.0,
-        }
-    }
-}
-
-fn road_style(e: &Element) -> Option<(f64, [f32; 3], f32)> {
-    let hw = e.tag("highway")?;
-    if e.is("area", "yes")
-        || e.is("tunnel", "yes")
-        || e.tag("layer").map_or(false, |l| l.starts_with('-'))
-    {
-        return None;
-    }
-    let asphalt = hex("#55575c");
-    let path = hex("#d9cdb4");
-    let (w, c, y) = match hw {
-        "motorway" | "trunk" => (16.0, asphalt, 0.20),
-        "primary" => (13.0, asphalt, 0.20),
-        "secondary" => (11.0, asphalt, 0.19),
-        "tertiary" => (9.0, asphalt, 0.18),
-        "residential" | "unclassified" | "living_street" => (7.0, asphalt, 0.17),
-        "service" => {
-            if e.is("service", "parking_aisle") {
-                (5.0, hex("#6a6c70"), 0.16)
-            } else {
-                (5.5, asphalt, 0.16)
-            }
-        }
-        "pedestrian" => (5.0, hex("#cbbd9f"), 0.15),
-        "cycleway" => (2.5, hex("#9a6e5c"), 0.14),
-        "footway" | "path" | "bridleway" | "corridor" => (2.2, path, 0.14),
-        "steps" => (2.0, hex("#bfb3a0"), 0.14),
-        "track" => (3.0, hex("#b79a72"), 0.13),
-        _ => return None,
-    };
-    let w = e
-        .tag("width")
-        .and_then(parse_len)
-        .map(|v| v as f64)
-        .filter(|v| *v > 0.5 && *v < 40.0)
-        .unwrap_or(w);
-    Some((w, c, y))
-}
-
-fn building_dims(e: &Element, area: f64) -> (f32, f32, Option<f32>, String) {
-    let kind = e.tag("building").unwrap_or("yes").to_string();
-    let lv = e.tag("building:levels").and_then(parse_len);
-    let min_lv = e.tag("building:min_level").and_then(parse_len);
-    let default_levels = match kind.as_str() {
-        "dormitory" | "residential" | "apartments" | "hotel" => 4.0,
-        "university" | "college" | "school" | "office" | "commercial" | "public" | "academic"
-        | "library" => 3.0,
-        "house" | "detached" | "semidetached_house" | "terrace" | "bungalow" => 2.0,
-        "garage" | "garages" | "shed" | "hut" | "kiosk" | "toilets" | "service"
-        | "transformer_tower" | "cabin" | "guardhouse" | "security_booth" => 1.0,
-        _ => {
-            if area < 80.0 {
-                1.0
-            } else if area < 450.0 {
-                2.0
-            } else {
-                3.0
-            }
-        }
-    };
-    let mut h = e.tag("height").and_then(parse_len);
-    if h.is_none() {
-        h = Some(lv.unwrap_or(default_levels) * 3.5 + 1.2);
-    }
-    let mut minh = e
-        .tag("min_height")
-        .and_then(parse_len)
-        .or(min_lv.map(|l| l * 3.5))
-        .unwrap_or(0.0);
-    if matches!(kind.as_str(), "roof" | "carport" | "canopy") {
-        h = Some(h.unwrap().min(6.0).max(3.5));
-        minh = minh.max(h.unwrap() - 0.6);
-    }
-    let h = h.unwrap().clamp(2.5, 150.0);
-    (h, minh.min(h - 0.3).max(0.0), lv, kind)
-}
-
 fn polys_of(e: &Element, f: &Frame) -> Vec<Poly> {
     match e.kind.as_str() {
         "way" => {
@@ -429,9 +143,8 @@ fn polys_of(e: &Element, f: &Frame) -> Vec<Poly> {
                 return vec![];
             }
             let r = f.line(&pts);
-            if (r[0][0] - r[r.len() - 1][0]).abs() > 0.05
-                || (r[0][1] - r[r.len() - 1][1]).abs() > 0.05
-            {
+            let (a, b) = (r[0], r[r.len() - 1]);
+            if (a[0] - b[0]).abs() > 0.05 || (a[1] - b[1]).abs() > 0.05 {
                 return vec![];
             }
             Poly::new(r, vec![]).into_iter().collect()
@@ -447,17 +160,15 @@ fn polys_of(e: &Element, f: &Frame) -> Vec<Poly> {
                     .map(|m| f.line(&m.geometry.iter().flatten().copied().collect::<Vec<_>>()))
                     .collect()
             };
-            let outers = assemble_rings(seg("outer"));
-            let inners = assemble_rings(seg("inner"));
-            let mut out: Vec<Poly> = outers
+            let mut out: Vec<Poly> = assemble_rings(seg("outer"))
                 .into_iter()
                 .filter_map(|o| Poly::new(o, vec![]))
                 .collect();
-            for h in inners {
+            for h in assemble_rings(seg("inner")) {
                 if let Some(hp) = Poly::new(h.clone(), vec![]) {
                     let c = hp.outer[0];
                     if let Some(o) = out.iter_mut().find(|o| o.contains(c)) {
-                        o.holes.push(geom::normalize_ring(h, false));
+                        o.holes.push(normalize_ring(h, false));
                     }
                 }
             }
@@ -467,7 +178,38 @@ fn polys_of(e: &Element, f: &Frame) -> Vec<Poly> {
     }
 }
 
-// ---------------------------------------------------------------- build
+fn hash01(id: i64, salt: u64) -> f32 {
+    Rng((id as u64).wrapping_mul(31).wrapping_add(salt)).next() as f32
+}
+
+/// Line markings drawn on the road layer.
+fn dashes(line: &[P2], dash: f64, gap: f64) -> Vec<[P2; 2]> {
+    let mut out = Vec::new();
+    let mut acc = 0.0;
+    for s in line.windows(2) {
+        let (a, b) = (s[0], s[1]);
+        let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        let mut t = 0.0;
+        while t < l {
+            let phase = (acc + t) % (dash + gap);
+            if phase < dash {
+                let k0 = t / l;
+                let k1 = ((t + dash - phase) / l).min(1.0);
+                out.push([
+                    [a[0] + (b[0] - a[0]) * k0, a[1] + (b[1] - a[1]) * k0],
+                    [a[0] + (b[0] - a[0]) * k1, a[1] + (b[1] - a[1]) * k1],
+                ]);
+                t += dash - phase;
+            } else {
+                t += dash + gap - phase;
+            }
+        }
+        acc += l;
+    }
+    out
+}
+
+// ------------------------------------------------------------------ build
 
 pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
     let doc = osm::parse(osm_json)?;
@@ -480,8 +222,9 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
     };
     let roof = hex(&cfg.roof);
     let mut sc = Scene::default();
+    let mut rng = Rng(cfg.seed);
 
-    // Boundary
+    // Campus outline
     let mut boundary: Vec<Poly> = Vec::new();
     if let Some(bid) = &cfg.boundary {
         if let Some(e) = doc.elements.iter().find(|e| &e.short_id() == bid) {
@@ -501,14 +244,12 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
             pts.extend(f.line(&e.points()));
         }
         let hull = geom::convex_hull(pts);
-        if hull.len() >= 3 {
-            let c = Poly::new(hull.clone(), vec![])
-                .map(|p| p.centroid())
-                .unwrap_or([0.0, 0.0]);
-            let grown: Vec<P2> = hull
+        if let Some(p) = Poly::new(hull.clone(), vec![]) {
+            let c = p.centroid();
+            let grown = hull
                 .iter()
-                .map(|p| {
-                    let (dx, dz) = (p[0] - c[0], p[1] - c[1]);
+                .map(|q| {
+                    let (dx, dz) = (q[0] - c[0], q[1] - c[1]);
                     let d = (dx * dx + dz * dz).sqrt().max(1e-6);
                     [
                         c[0] + dx * (1.0 + cfg.boundary_buffer / d),
@@ -524,28 +265,29 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
         .iter()
         .map(|p| p.outer.iter().map(|q| [q[0] as f32, q[1] as f32]).collect())
         .collect();
+    let in_campus = |p: P2| boundary.is_empty() || boundary.iter().any(|q| q.contains(p));
 
-    // Areas
-    let mut areas: Vec<(Area, Poly)> = Vec::new();
-    for e in &doc.elements {
-        if e.tags.contains_key("building") {
-            continue;
-        }
+    // Land cover
+    let mut areas: Vec<(Area, Poly, String)> = Vec::new();
+    for e in doc
+        .elements
+        .iter()
+        .filter(|e| !e.tags.contains_key("building"))
+    {
         if let Some(a) = Area::of(e) {
             for p in polys_of(e, &f) {
-                areas.push((a, p));
+                areas.push((a, p, e.short_id()));
             }
         }
     }
     for p in &boundary {
         if !areas
             .iter()
-            .any(|(a, q)| *a == Area::Campus && (q.area() - p.area()).abs() < 1.0)
+            .any(|(a, q, _)| *a == Area::Campus && (q.area() - p.area()).abs() < 1.0)
         {
-            areas.push((Area::Campus, p.clone()));
+            areas.push((Area::Campus, p.clone(), String::new()));
         }
     }
-    // Larger areas first so small ones sit on top at equal rank.
     areas.sort_by(|a, b| {
         a.0.style()
             .0
@@ -554,7 +296,7 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
             .then(b.1.area().partial_cmp(&a.1.area()).unwrap())
     });
 
-    // Bounds: campus boundary (+margin) or everything.
+    // World bounds
     let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     let mut grow = |bb: [f64; 4]| {
         b[0] = b[0].min(bb[0]);
@@ -563,9 +305,7 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
         b[3] = b[3].max(bb[3]);
     };
     if !boundary.is_empty() {
-        for p in &boundary {
-            grow(p.bbox());
-        }
+        boundary.iter().for_each(|p| grow(p.bbox()));
     } else {
         for e in &doc.elements {
             let pts = e.points();
@@ -581,7 +321,7 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
     let m = 600.0;
     let world = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
 
-    // Ground base plane
+    // Ground
     let base = Poly::new(
         vec![
             [world[0], world[1]],
@@ -592,8 +332,8 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
         vec![],
     )
     .unwrap();
-    sc.ground.flat(&base, 0.0, hex("#d6c9a8"), -1.0);
-    for (a, p) in &areas {
+    sc.ground.flat(&base, 0.0, hex("#cbb894"), -1.0);
+    for (a, p, _) in &areas {
         let (y, mut c) = a.style();
         if *a == Area::Campus {
             c = hex(&cfg.campus_ground);
@@ -601,117 +341,144 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
         if sc.ground.flat(p, y, c, -1.0) {
             sc.stats.areas += 1;
         }
+        if let Area::Pitch(_) = a {
+            for l in decor::court_lines(p) {
+                sc.ground.ribbon(&l, 0.12, y + 0.01, hex("#f1efe6"));
+            }
+        }
+        if *a == Area::Pool {
+            // pool coping
+            sc.ground.ribbon(
+                &[p.outer.clone(), vec![p.outer[0]]].concat(),
+                1.2,
+                y - 0.005,
+                hex("#e8e1d2"),
+            );
+        }
     }
-    // Campus boundary wall (only for a mapped outline)
     for p in boundary.iter().filter(|_| !sc.boundary_approximate) {
         let mut r = p.outer.clone();
-        r.reverse(); // so wall faces outward from inside too: render both sides via two passes
+        r.reverse();
         sc.ground.walls(&p.outer, 0.0, 1.8, hex("#b38b6d"));
         sc.ground.walls(&r, 0.0, 1.8, hex("#b38b6d"));
     }
 
-    // Roads
-    let mut roads: Vec<Road> = Vec::new();
-    for e in &doc.elements {
-        if e.kind != "way" {
+    // Roads, markings and the traffic network
+    let mut roads: Vec<(Vec<P2>, f64, u8)> = Vec::new();
+    for e in doc.elements.iter().filter(|e| e.kind == "way") {
+        let Some(rs) = road_style(e) else { continue };
+        let line = f.line(&e.points());
+        if line.len() < 2 {
             continue;
         }
-        if let Some((w, c, y)) = road_style(e) {
-            let line = f.line(&e.points());
-            if line.len() < 2 {
-                continue;
+        sc.roads.ribbon(&line, rs.width as f32, rs.y, rs.color);
+        if rs.width >= 5.0 && rs.net != NET_WALK {
+            for d in dashes(&line, 3.0, 6.0) {
+                sc.roads.ribbon(&d, 0.18, rs.y + 0.01, hex("#e8e2d0"));
             }
-            sc.roads.ribbon(&line, w as f32, y, c);
-            if w >= 5.0 && !matches!(e.tag("highway"), Some("pedestrian")) {
-                // kerb-side lane markings: thin centre dashes
-                let mut dash = Vec::new();
-                let mut acc = 0.0;
-                for s in line.windows(2) {
-                    let (a, bq) = (s[0], s[1]);
-                    let l = ((bq[0] - a[0]).powi(2) + (bq[1] - a[1]).powi(2)).sqrt();
-                    let mut t = 0.0;
-                    while t < l {
-                        let on = ((acc + t) / 3.0) as i64 % 3 == 0;
-                        if on {
-                            let k0 = t / l;
-                            let k1 = ((t + 3.0) / l).min(1.0);
-                            dash.push([
-                                [a[0] + (bq[0] - a[0]) * k0, a[1] + (bq[1] - a[1]) * k0],
-                                [a[0] + (bq[0] - a[0]) * k1, a[1] + (bq[1] - a[1]) * k1],
-                            ]);
-                        }
-                        t += 3.0;
-                    }
-                    acc += l;
-                }
-                for d in dash {
-                    sc.roads.ribbon(&d, 0.18, y + 0.01, hex("#e8e2d0"));
-                }
-            }
-            roads.push(Road { line, w });
-            sc.stats.roads += 1;
         }
+        let inside = |p: P2| {
+            p[0] > world[0] + 50.0
+                && p[0] < world[2] - 50.0
+                && p[1] > world[1] + 50.0
+                && p[1] < world[3] - 50.0
+        };
+        sc.network.add(&line, rs.net, rs.width, inside);
+        roads.push((line, rs.width, rs.net));
+        sc.stats.roads += 1;
     }
 
     // Buildings
     let mut bpolys: Vec<Poly> = Vec::new();
-    for e in &doc.elements {
-        if !e.tags.contains_key("building") || e.is("building", "no") || e.kind == "node" {
-            continue;
-        }
+    let mut roof_decor: Vec<Item> = Vec::new();
+    for e in doc
+        .elements
+        .iter()
+        .filter(|e| e.tags.contains_key("building") && !e.is("building", "no") && e.kind != "node")
+    {
+        let sid = e.short_id();
+        let name = cfg
+            .names
+            .get(&sid)
+            .cloned()
+            .or_else(|| e.tag("name").or(e.tag("name:en")).map(str::to_string));
         for p in polys_of(e, &f) {
             let area = p.area();
-            let (h, minh, levels, kind) = building_dims(e, area);
+            let rule = cfg.levels.iter().find(|r| {
+                r.id.as_deref() == Some(sid.as_str())
+                    || r.name_contains
+                        .as_deref()
+                        .is_some_and(|t| name.as_deref().is_some_and(|n| n.contains(t)))
+            });
+            let d = building_dims(e, area, rule.map(|r| r.levels));
             let k = (hash01(e.id, 3) * walls.len() as f32) as usize % walls.len();
-            let tone = 0.92 + hash01(e.id, 9) * 0.14;
-            let mut wall = shade(walls[k], tone);
-            if e.tag("building:colour").is_some() {
-                if let Some(c) = e.tag("building:colour").filter(|c| c.starts_with('#')) {
-                    wall = hex(c);
-                }
+            let mut wall = shade(walls[k], 0.93 + hash01(e.id, 9) * 0.12);
+            if let Some(c) = e.tag("building:colour").filter(|c| c.starts_with('#')) {
+                wall = hex(c);
             }
-            if matches!(kind.as_str(), "roof" | "carport" | "canopy") {
+            let canopy = matches!(d.kind.as_str(), "roof" | "carport" | "canopy");
+            if canopy {
                 wall = hex("#d8d4cc");
             }
             let rf = e
                 .tag("roof:colour")
                 .filter(|c| c.starts_with('#'))
                 .map(hex)
-                .unwrap_or(shade(roof, 0.95 + hash01(e.id, 5) * 0.1));
+                .unwrap_or(shade(roof, 0.96 + hash01(e.id, 5) * 0.08));
             let vstart = sc.buildings.vcount();
             let istart = sc.buildings.idx.len() as u32;
-            sc.buildings.walls(&p.outer, minh, h, wall);
+            sc.buildings.walls(&p.outer, d.min_height, d.height, wall);
             for hole in &p.holes {
-                sc.buildings.walls(hole, minh, h, wall);
+                sc.buildings.walls(hole, d.min_height, d.height, wall);
             }
-            sc.buildings.flat(&p, h, rf, -2.0);
-            if minh > 0.0 {
+            sc.buildings.flat(&p, d.height, rf, -2.0);
+            if !canopy && d.height > 5.0 {
+                // parapet: a 0.9 m lip, faced on both sides
+                let top = d.height + 0.9;
+                let mut inner = p.outer.clone();
+                inner.reverse();
                 sc.buildings
-                    .flat_dir(&p, minh, shade(wall, 0.7), -2.0, -1.0);
+                    .walls_flagged(&p.outer, d.height, top, shade(wall, 1.04));
+                sc.buildings
+                    .walls_flagged(&inner, d.height, top, shade(rf, 0.92));
+            }
+            if d.min_height > 0.0 {
+                sc.buildings
+                    .flat_dir(&p, d.min_height, shade(wall, 0.7), -2.0, -1.0);
+            }
+            if !canopy {
+                decor::rooftops(
+                    &p,
+                    d.height,
+                    in_campus(p.centroid()),
+                    &mut rng,
+                    &mut roof_decor,
+                );
             }
             let c = p.centroid();
             let bb = p.bbox();
             let idx = sc.info.len() as u32;
             let icount = sc.buildings.idx.len() as u32 - istart;
             sc.tri_owner
-                .extend(std::iter::repeat(idx).take(icount as usize / 3));
-            let name = e.tag("name").or(e.tag("name:en")).map(|s| s.to_string());
+                .extend(std::iter::repeat_n(idx, icount as usize / 3));
             if let Some(n) = &name {
                 sc.labels.push(Label {
                     name: n.clone(),
-                    kind: kind.clone(),
-                    pos: [c[0] as f32, h + 4.0, c[1] as f32],
+                    kind: d.kind.clone(),
+                    pos: [c[0] as f32, d.height + 4.0, c[1] as f32],
                     rank: area as f32,
                     building: Some(idx),
                 });
             }
             sc.info.push(BuildingInfo {
-                id: e.short_id(),
-                name,
-                kind,
-                height: h,
-                min_height: minh,
-                levels,
+                id: sid.clone(),
+                name: name.clone(),
+                kind: d.kind,
+                height: d.height,
+                min_height: d.min_height,
+                levels: d.levels,
+                mapped: d.mapped,
+                modelled: false,
                 center: [c[0] as f32, c[1] as f32],
                 area: area as f32,
                 bounds: [bb[0] as f32, bb[1] as f32, bb[2] as f32, bb[3] as f32],
@@ -724,33 +491,114 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
             bpolys.push(p);
         }
     }
+
+    // Modelled landmarks (e.g. the atrium drum inside the Academic Centre courtyard)
+    for lm in &cfg.landmarks {
+        let Some(e) = doc.elements.iter().find(|e| e.short_id() == lm.osm) else {
+            continue;
+        };
+        let Some(hole) = polys_of(e, &f).into_iter().flat_map(|p| p.holes).next() else {
+            continue;
+        };
+        let hp = Poly::new(hole, vec![]).unwrap();
+        let c = hp.centroid();
+        let bb = hp.bbox();
+        let r = ((bb[2] - bb[0]).min(bb[3] - bb[1]) / 2.0) * lm.radius_frac;
+        let ring = circle(c, r, 48);
+        let wall = shade(walls[0], 1.02);
+        let vstart = sc.buildings.vcount();
+        let istart = sc.buildings.idx.len() as u32;
+        sc.buildings.walls(&ring, 0.0, lm.height, wall);
+        let disk = Poly::new(ring.clone(), vec![]).unwrap();
+        if lm.dome {
+            let rim = Poly::new(ring.clone(), vec![circle(c, r * 0.78, 48)]).unwrap();
+            sc.buildings.flat(&rim, lm.height, shade(roof, 0.95), -2.0);
+            sc.buildings.walls_flagged(
+                &circle(c, r * 0.78, 48),
+                lm.height,
+                lm.height + 2.2,
+                shade(wall, 0.9),
+            );
+            sc.buildings.dome(
+                c,
+                r * 0.78,
+                lm.height + 2.2,
+                (r * 0.32) as f32,
+                hex("#9fc3cf"),
+                48,
+                8,
+            );
+        } else {
+            sc.buildings.flat(&disk, lm.height, roof, -2.0);
+        }
+        let idx = sc.info.len() as u32;
+        let icount = sc.buildings.idx.len() as u32 - istart;
+        sc.tri_owner
+            .extend(std::iter::repeat_n(idx, icount as usize / 3));
+        sc.labels.push(Label {
+            name: lm.name.clone(),
+            kind: "landmark".into(),
+            pos: [c[0] as f32, lm.height + 10.0, c[1] as f32],
+            rank: 1.0e6,
+            building: Some(idx),
+        });
+        sc.info.push(BuildingInfo {
+            id: format!("{}-drum", lm.osm),
+            name: Some(lm.name.clone()),
+            kind: "landmark".into(),
+            height: lm.height,
+            min_height: 0.0,
+            levels: None,
+            mapped: false,
+            modelled: true,
+            center: [c[0] as f32, c[1] as f32],
+            area: disk.area() as f32,
+            bounds: [
+                (c[0] - r) as f32,
+                (c[1] - r) as f32,
+                (c[0] + r) as f32,
+                (c[1] + r) as f32,
+            ],
+            vstart,
+            vcount: sc.buildings.vcount() - vstart,
+            istart,
+            icount,
+            tags: BTreeMap::new(),
+        });
+    }
     sc.stats.buildings = sc.info.len();
 
-    // Named non-building places (amenity nodes, parks, pitches, water)
+    // Labels and points of interest
     for e in &doc.elements {
-        if e.tags.contains_key("building") || e.tags.contains_key("highway") {
+        if e.tags.contains_key("building")
+            || e.tags.contains_key("highway")
+            || Some(e.short_id()) == cfg.boundary
+        {
             continue;
         }
-        let Some(name) = e.tag("name") else { continue };
-        if Some(e.short_id()) == cfg.boundary {
-            continue;
-        }
+        let sid = e.short_id();
+        let name = cfg
+            .names
+            .get(&sid)
+            .cloned()
+            .or_else(|| e.tag("name").map(str::to_string));
         let kind = e
             .tag("amenity")
             .or(e.tag("leisure"))
             .or(e.tag("natural"))
             .or(e.tag("landuse"))
             .or(e.tag("shop"))
-            .unwrap_or("place");
-        if matches!(kind, "university" | "college") {
+            .unwrap_or("place")
+            .to_string();
+        if matches!(kind.as_str(), "university" | "college") {
             continue;
         }
         let (pos, rank) = if let (Some(lat), Some(lon)) = (e.lat, e.lon) {
             let p = f.p(LatLon { lat, lon });
-            ([p[0] as f32, 6.0, p[1] as f32], 50.0)
+            ([p[0] as f32, 0.0, p[1] as f32], 50.0)
         } else if let Some(p) = polys_of(e, &f).into_iter().next() {
             let c = p.centroid();
-            ([c[0] as f32, 4.0, c[1] as f32], p.area() as f32 * 0.5)
+            ([c[0] as f32, 0.0, c[1] as f32], p.area() as f32 * 0.5)
         } else {
             continue;
         };
@@ -761,73 +609,105 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
         {
             continue;
         }
-        sc.labels.push(Label {
-            name: name.to_string(),
-            kind: kind.to_string(),
-            pos,
-            rank,
-            building: None,
-        });
+        let poi_kind = match (e.tag("amenity"), e.tag("leisure"), e.tag("sport")) {
+            (
+                Some(
+                    a @ ("atm" | "pharmacy" | "parking" | "bicycle_parking" | "bus_station"
+                    | "cafe" | "restaurant" | "fuel" | "fountain" | "bank" | "hospital"
+                    | "clinic" | "library" | "conference_centre" | "fast_food"),
+                ),
+                _,
+                _,
+            ) => Some(a.to_string()),
+            (_, Some("swimming_pool"), _) => Some("swimming_pool".into()),
+            (_, Some("pitch"), Some(s)) => Some(s.to_string()),
+            (_, Some("pitch"), None) => Some("pitch".into()),
+            _ => None,
+        };
+        if let Some(k) = poi_kind {
+            if in_campus([pos[0] as f64, pos[2] as f64]) || name.is_some() {
+                sc.pois.push(Poi {
+                    kind: k,
+                    name: name.clone(),
+                    pos: [pos[0], 3.0, pos[2]],
+                    osm: sid.clone(),
+                });
+            }
+        }
+        if let Some(n) = name {
+            sc.labels.push(Label {
+                name: n,
+                kind,
+                pos: [pos[0], if e.lat.is_some() { 6.0 } else { 4.0 }, pos[2]],
+                rank,
+                building: None,
+            });
+        }
     }
     sc.labels
         .sort_by(|a, b| b.rank.partial_cmp(&a.rank).unwrap());
+    sc.stats.pois = sc.pois.len();
 
-    // Trees ---------------------------------------------------------------
-    let mut grid = Grid::new(world, 16.0);
-    for (i, p) in bpolys.iter().enumerate() {
-        let bb = p.bbox();
-        for c in grid.cells([bb[0] - 2.0, bb[1] - 2.0, bb[2] + 2.0, bb[3] + 2.0]) {
-            grid.polys[c].push(i as u32);
-        }
-    }
-    let mut seg_list: Vec<(P2, P2, f64)> = Vec::new();
-    for r in &roads {
-        for s in r.line.windows(2) {
-            let i = seg_list.len() as u32;
-            seg_list.push((s[0], s[1], r.w));
-            let bb = bbox(s);
-            let pad = r.w / 2.0 + 3.0;
-            for c in grid.cells([bb[0] - pad, bb[1] - pad, bb[2] + pad, bb[3] + pad]) {
-                grid.segs[c].push(i);
-            }
-        }
-    }
-    let blockers: Vec<&Poly> = areas
+    // Placement index
+    let blockers: Vec<Poly> = areas
         .iter()
-        .filter(|(a, _)| {
-            matches!(
-                a,
-                Area::Water | Area::Pool | Area::Pitch | Area::Track | Area::Paved | Area::Rock
-            )
-        })
-        .map(|(_, p)| p)
+        .filter(|(a, _, _)| a.blocks())
+        .map(|(_, p, _)| p.clone())
         .collect();
-    let free = |p: P2, clearance: f64| -> bool {
-        let Some(c) = grid.cell(p) else { return false };
-        if grid.polys[c].iter().any(|&i| {
-            let q = &bpolys[i as usize];
-            let bb = q.bbox();
-            p[0] > bb[0] - 2.0
-                && p[0] < bb[2] + 2.0
-                && p[1] > bb[1] - 2.0
-                && p[1] < bb[3] + 2.0
-                && (q.contains(p) || q.outer.windows(2).any(|s| seg_dist(p, s[0], s[1]) < 2.0))
-        }) {
-            return false;
+    let road_widths: Vec<(Vec<P2>, f64)> = roads.iter().map(|(l, w, _)| (l.clone(), *w)).collect();
+    let site = site::Site::new(
+        world,
+        boundary.clone(),
+        bpolys.clone(),
+        &road_widths,
+        blockers,
+    );
+
+    // Scenery
+    let mut items = roof_decor;
+    let campus_roads: Vec<_> = roads
+        .iter()
+        .filter(|(l, _, _)| l.iter().any(|p| site.in_campus(*p)))
+        .cloned()
+        .collect();
+    decor::street_furniture(&site, &campus_roads, &mut rng, &mut items);
+    for (a, p, _) in &areas {
+        if *a == Area::Paved && site.in_campus(p.centroid()) {
+            decor::parking(p, &mut rng, &mut items);
         }
-        if grid.segs[c].iter().any(|&i| {
-            let (a, bq, w) = seg_list[i as usize];
-            seg_dist(p, a, bq) < w / 2.0 + clearance
-        }) {
-            return false;
+    }
+    if cfg.boulders > 0.0 {
+        let zones: Vec<(Poly, f64)> = areas
+            .iter()
+            .filter(|(a, _, _)| matches!(a, Area::Campus | Area::Wood | Area::Grass | Area::Dirt))
+            .map(|(a, p, _)| {
+                (
+                    p.clone(),
+                    cfg.boulders * if *a == Area::Wood { 1.6 } else { 1.0 },
+                )
+            })
+            .collect();
+        decor::boulders(&site, &zones, &mut rng, &mut items);
+    }
+    for e in doc
+        .elements
+        .iter()
+        .filter(|e| e.is("natural", "rock") || e.is("natural", "stone"))
+    {
+        if let (Some(lat), Some(lon)) = (e.lat, e.lon) {
+            let p = f.p(LatLon { lat, lon });
+            items.push(Item {
+                kind: decor::BOULDER,
+                pos: [p[0] as f32, -0.4, p[1] as f32],
+                rot: 0.0,
+                scale: [3.0, 2.0, 3.0],
+            });
         }
-        !blockers.iter().any(|q| {
-            let bb = q.bbox();
-            p[0] > bb[0] && p[0] < bb[2] && p[1] > bb[1] && p[1] < bb[3] && q.contains(p)
-        })
-    };
-    let in_campus = |p: P2| boundary.is_empty() || boundary.iter().any(|q| q.contains(p));
-    let mut rng = Rng(cfg.seed);
+    }
+    sc.stats.decor = items.len();
+    sc.decor = items;
+
+    // Trees
     let mut trees: Vec<[f32; 6]> = Vec::new();
     fn push_tree(trees: &mut Vec<[f32; 6]>, p: P2, rng: &mut Rng, kind: Option<f32>, scale: f32) {
         let k = kind.unwrap_or_else(|| {
@@ -850,7 +730,17 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
             rng.next() as f32 * 2.0 - 1.0,
         ]);
     }
-    // OSM-mapped trees and tree rows
+    let boulder_spots: Vec<P2> = sc
+        .decor
+        .iter()
+        .filter(|d| d.kind == decor::BOULDER)
+        .map(|d| [d.pos[0] as f64, d.pos[2] as f64])
+        .collect();
+    let near_boulder = |p: P2| {
+        boulder_spots
+            .iter()
+            .any(|b| (b[0] - p[0]).abs() < 4.0 && (b[1] - p[1]).abs() < 4.0)
+    };
     for e in &doc.elements {
         if e.is("natural", "tree") {
             if let (Some(lat), Some(lon)) = (e.lat, e.lon) {
@@ -884,12 +774,11 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
             }
         }
     }
-    // Avenue trees along campus roads
-    for r in &roads {
-        if r.w < 4.5 {
+    for (line, w, net) in &roads {
+        if *w < 4.5 || *net == NET_WALK {
             continue;
         }
-        for s in r.line.windows(2) {
+        for s in line.windows(2) {
             let (a, bq) = (s[0], s[1]);
             let (dx, dz) = (bq[0] - a[0], bq[1] - a[1]);
             let l = (dx * dx + dz * dz).sqrt();
@@ -897,7 +786,7 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
                 continue;
             }
             let (nx, nz) = (-dz / l, dx / l);
-            let off = r.w / 2.0 + 3.0;
+            let off = w / 2.0 + 3.2;
             let mut t = 5.0 + rng.next() * 4.0;
             while t < l - 3.0 {
                 for side in [-1.0, 1.0] {
@@ -905,7 +794,9 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
                         a[0] + dx * t / l + nx * off * side,
                         a[1] + dz * t / l + nz * off * side,
                     ];
-                    if in_campus(p) && free(p, 2.0) && rng.next() < 0.85 * cfg.tree_density.min(1.0)
+                    if site.in_campus(p)
+                        && site.free(p, 2.0)
+                        && rng.next() < 0.85 * cfg.tree_density.min(1.0)
                     {
                         let k = if rng.next() < 0.3 { 1.0 } else { 0.0 };
                         push_tree(&mut trees, p, &mut rng, Some(k), 1.05);
@@ -915,26 +806,25 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
             }
         }
     }
-    // Scatter in green areas and the campus grounds
-    for (a, p) in &areas {
+    for (a, p, _) in &areas {
         let d = a.tree_density() * cfg.tree_density;
         if d <= 0.0 {
             continue;
         }
         let n = ((p.area() / 1000.0) * d) as usize;
         let bb = p.bbox();
-        let mut placed = 0;
-        let mut tries = 0;
+        let (mut placed, mut tries) = (0, 0);
         while placed < n && tries < n * 6 && trees.len() < 80_000 {
             tries += 1;
             let q = [
                 bb[0] + rng.next() * (bb[2] - bb[0]),
                 bb[1] + rng.next() * (bb[3] - bb[1]),
             ];
-            if !p.contains(q) || !free(q, 1.5) {
+            if !p.contains(q) || !site.free(q, 1.5) || near_boulder(q) {
                 continue;
             }
-            if *a != Area::Campus && !boundary.is_empty() && !in_campus(q) && rng.next() < 0.6 {
+            if *a != Area::Campus && !boundary.is_empty() && !site.in_campus(q) && rng.next() < 0.6
+            {
                 continue;
             }
             push_tree(
@@ -947,7 +837,6 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
             placed += 1;
         }
     }
-    // Light scatter outside the campus so the horizon is not bare
     let outside_n = (((world[2] - world[0]) * (world[3] - world[1])) / 1000.0
         * 0.5
         * cfg.tree_density) as usize;
@@ -956,115 +845,66 @@ pub fn build(osm_json: &str, cfg: &Config) -> Result<Scene, String> {
             world[0] + rng.next() * (world[2] - world[0]),
             world[1] + rng.next() * (world[3] - world[1]),
         ];
-        if !in_campus(q) && free(q, 1.5) {
+        if !site.in_campus(q) && site.free(q, 1.5) {
             push_tree(&mut trees, q, &mut rng, None, 0.9);
         }
     }
     sc.stats.trees = trees.len();
     sc.trees = trees.into_iter().flatten().collect();
     sc.stats.triangles = (sc.buildings.idx.len() + sc.ground.idx.len() + sc.roads.idx.len()) / 3;
+    sc.stats.network_nodes = sc.network.nodes.len();
+    sc.stats.network_edges = sc.network.edges.len();
     Ok(sc)
-}
-
-pub fn config_from_json(s: &str) -> Result<Config, String> {
-    serde_json::from_str(s).map_err(|e| format!("config: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cfg() -> Config {
+        config_from_json(r##"{"id":"t","name":"t","origin":[0,0],"walls":["#aa8866"],"roof":"#999999","seed":1,"tree_density":0}"##).unwrap()
+    }
+
     #[test]
     fn square_building() {
         let osm = r#"{"elements":[{"type":"way","id":1,"tags":{"building":"yes","name":"Test","building:levels":"2"},
           "geometry":[{"lat":0,"lon":0},{"lat":0,"lon":0.0002},{"lat":0.0002,"lon":0.0002},{"lat":0.0002,"lon":0},{"lat":0,"lon":0}]}]}"#;
-        let cfg = Config {
-            id: "t".into(),
-            name: "t".into(),
-            origin: [0.0, 0.0],
-            boundary: None,
-            boundary_hull: vec![],
-            boundary_buffer: 25.0,
-            walls: vec!["#aa8866".into()],
-            roof: "#999999".into(),
-            seed: 1,
-            tree_density: 0.0,
-            campus_ground: "#c9c49a".into(),
-        };
-        let s = build(osm, &cfg).unwrap();
+        let s = build(osm, &cfg()).unwrap();
         assert_eq!(s.info.len(), 1);
         assert!((s.info[0].height - 8.2).abs() < 0.01);
+        assert!(s.info[0].mapped);
         assert_eq!(s.tri_owner.len() * 3, s.buildings.idx.len());
         assert_eq!(s.labels[0].name, "Test");
-        // all wall normals horizontal & roof up
         assert!(s
             .buildings
             .nrm
             .chunks(3)
             .all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-4));
     }
+
     #[test]
-    fn lengths() {
-        assert_eq!(parse_len("12 m"), Some(12.0));
-        assert_eq!(parse_len("7.5"), Some(7.5));
-        assert!(parse_len("abc").is_none());
+    fn roads_feed_the_network_and_pois_are_found() {
+        let osm = r#"{"elements":[
+          {"type":"way","id":2,"tags":{"highway":"service"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":0.001}]},
+          {"type":"way","id":3,"tags":{"highway":"footway"},"geometry":[{"lat":0,"lon":0.001},{"lat":0.001,"lon":0.001}]},
+          {"type":"node","id":4,"lat":0.0005,"lon":0.0005,"tags":{"amenity":"atm"}}]}"#;
+        let s = build(osm, &cfg()).unwrap();
+        assert!(s.network.edges.len() >= 4);
+        assert!(s.network.edges.iter().any(|e| e.class == NET_WALK));
+        assert_eq!(s.pois.len(), 1);
+        assert_eq!(s.pois[0].kind, "atm");
     }
-}
 
-// ---------------------------------------------------------------- packing
+    #[test]
+    fn pack_starts_with_magic() {
+        let s = build(r#"{"elements":[]}"#, &cfg()).unwrap();
+        let b = pack(&s);
+        assert_eq!(&b[0..4], b"ISB2");
+    }
 
-/// Pack a scene into the compact binary the viewer uploads straight to the GPU.
-///
-/// Layout (little endian, every block padded to 4 bytes):
-/// `"ISB1"`, u32 version, u32 layer count, then per layer (buildings, ground, roads):
-/// u32 vertices, u32 indices, u32 flags (bit 0 = has uv);
-/// i16 position ×3 (decimetres), i8 normal ×3 (×127), u8 colour ×3, [i16 uv ×2 (decimetres)], u32 index.
-/// Then u32 n + u16 building owner per building triangle, then u32 n + f32 ×6 per tree.
-pub fn pack(s: &Scene) -> Vec<u8> {
-    let mut o: Vec<u8> = Vec::new();
-    let pad = |o: &mut Vec<u8>| {
-        while o.len() % 4 != 0 {
-            o.push(0)
-        }
-    };
-    o.extend_from_slice(b"ISB1");
-    o.extend_from_slice(&1u32.to_le_bytes());
-    o.extend_from_slice(&3u32.to_le_bytes());
-    for (i, m) in [&s.buildings, &s.ground, &s.roads].into_iter().enumerate() {
-        let has_uv = i == 0;
-        o.extend_from_slice(&m.vcount().to_le_bytes());
-        o.extend_from_slice(&(m.idx.len() as u32).to_le_bytes());
-        o.extend_from_slice(&(has_uv as u32).to_le_bytes());
-        let q = |v: f32| ((v * 10.0).round().clamp(-32767.0, 32767.0) as i16).to_le_bytes();
-        for v in &m.pos {
-            o.extend_from_slice(&q(*v));
-        }
-        pad(&mut o);
-        for v in &m.nrm {
-            o.push(((v * 127.0).round().clamp(-127.0, 127.0) as i8) as u8);
-        }
-        pad(&mut o);
-        for v in &m.col {
-            o.push((v * 255.0).round().clamp(0.0, 255.0) as u8);
-        }
-        pad(&mut o);
-        if has_uv {
-            for v in &m.uv {
-                o.extend_from_slice(&q(*v));
-            }
-            pad(&mut o);
-        }
-        for v in &m.idx {
-            o.extend_from_slice(&v.to_le_bytes());
-        }
+    #[test]
+    fn dash_pattern() {
+        let d = dashes(&[[0.0, 0.0], [90.0, 0.0]], 3.0, 6.0);
+        assert_eq!(d.len(), 10);
     }
-    o.extend_from_slice(&(s.tri_owner.len() as u32).to_le_bytes());
-    for v in &s.tri_owner {
-        o.extend_from_slice(&(*v as u16).to_le_bytes());
-    }
-    pad(&mut o);
-    o.extend_from_slice(&((s.trees.len() / 6) as u32).to_le_bytes());
-    for v in &s.trees {
-        o.extend_from_slice(&v.to_le_bytes());
-    }
-    o
 }

@@ -11,7 +11,7 @@ fn main() {
     let campuses = args
         .get(1)
         .map(String::as_str)
-        .unwrap_or("web/campuses.json");
+        .unwrap_or("config/campuses.json");
     let out = args
         .iter()
         .position(|a| a == "--out")
