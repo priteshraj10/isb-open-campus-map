@@ -62,6 +62,10 @@ Campus settings (origin, boundary, facade palette, viewpoints) live in `web/camp
 
 `.github/workflows/pages.yml` tests the engine, bakes both campuses, builds the WebAssembly engine, zips the open dataset and publishes `web/` to GitHub Pages. Enable it under **Settings → Pages → Source: GitHub Actions**.
 
+## Deploy on Vercel
+
+`vercel.json` and `scripts/vercel-build.sh` let Vercel build the project: they install Rust, re-bake both campuses and build the WebAssembly engine, then serve `web/`. Import the repo at [vercel.com/new](https://vercel.com/new) and keep the defaults (Framework: Other). Every push to `main` redeploys.
+
 ## Licences
 
 - Code: MIT (`LICENSE`).
