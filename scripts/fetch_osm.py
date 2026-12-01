@@ -55,8 +55,11 @@ def main():
     for c in campuses:
         if want and c["id"] not in want:
             continue
-        dn, de = HALF.get(c["id"], (1000, 1000))
-        b = bbox(*c["origin"], dn, de)
+        if "osm_bbox" in c:  # same area the website's "Update map" uses
+            b = ",".join(f"{v:.5f}" for v in c["osm_bbox"])
+        else:
+            dn, de = HALF.get(c["id"], (1000, 1000))
+            b = bbox(*c["origin"], dn, de)
         print(f"{c['name']}: {b}")
         doc = fetch(query(b))
         out = ROOT / c["data"]

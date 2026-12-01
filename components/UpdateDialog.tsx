@@ -11,7 +11,6 @@ const fmtTime = (iso: string | null) => {
   return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' IST';
 };
 
-const list = (names: string[], max = 6) => names.slice(0, max).join(', ') + (names.length > max ? ` and ${names.length - max} more` : '');
 
 export function UpdateDialog({ open, onClose, ctl, origin }: { open: boolean; onClose: () => void; ctl: RefObject<Controller | null>; origin: [number, number] }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -82,7 +81,7 @@ export function UpdateDialog({ open, onClose, ctl, origin }: { open: boolean; on
 
   const working = phase === 'working';
   const d = result?.diff;
-  const changes = d ? d.added.length + d.removed.length + d.renamed.length : 0;
+  const changes = d ? d.added.count + d.removed.count + d.renamed.count : 0;
 
   return (
     <dialog ref={ref} onClose={onClose} className="update" aria-labelledby="update-title">
@@ -115,13 +114,16 @@ export function UpdateDialog({ open, onClose, ctl, origin }: { open: boolean; on
             Rebuilt {result.stats.buildings} buildings, {result.stats.trees.toLocaleString()} trees and a {result.stats.network_edges.toLocaleString()}-segment traffic network in <b>{result.ms.toFixed(0)} ms</b> with Rust/WebAssembly.
           </p>
           {changes === 0 ? (
-            <p>No building changes compared with the previous version.</p>
+            <p>No building changes on the ISB campus compared with the previous version.</p>
           ) : (
-            <ul className="diff">
-              {d!.added.length > 0 && <li><b className="add">+{d!.added.length} added</b> {list(d!.added)}</li>}
-              {d!.removed.length > 0 && <li><b className="del">−{d!.removed.length} removed</b> {list(d!.removed)}</li>}
-              {d!.renamed.length > 0 && <li><b>{d!.renamed.length} renamed</b> {list(d!.renamed)}</li>}
-            </ul>
+            <>
+              <p>Changes on the ISB campus:</p>
+              <ul className="diff">
+                {d!.added.count > 0 && <li><b className="add">+{d!.added.count} added</b> {d!.added.text}</li>}
+                {d!.removed.count > 0 && <li><b className="del">−{d!.removed.count} removed</b> {d!.removed.text}</li>}
+                {d!.renamed.count > 0 && <li><b>{d!.renamed.count} renamed</b> {d!.renamed.text}</li>}
+              </ul>
+            </>
           )}
           <p className="small">Data captured {fmtTime(result.timestamp)}. This rebuild lives only in this tab; reloading shows the published version.</p>
           <div className="actions">

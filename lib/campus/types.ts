@@ -50,8 +50,14 @@ export interface RebuildResult {
   ms: number;
   stats: Stats;
   timestamp: string | null;
-  diff: { added: string[]; removed: string[]; renamed: string[] };
+  /** Building changes on the ISB campus. */
+  diff: { added: DiffPart; removed: DiffPart; renamed: DiffPart };
   bytes: number;
+}
+
+export interface DiffPart {
+  count: number;
+  text: string;
 }
 
 export interface DataInfo {
