@@ -64,7 +64,7 @@ Refresh the OpenStreetMap data with `python3 scripts/fetch_osm.py`, then `npm ru
 
 ## Deploy
 
-- **Vercel:** `vercel.json` runs `npm run build:all` (Rust bake + WebAssembly + Next.js static export) and serves `out/`. Every push to `main` redeploys.
+- **Vercel:** `vercel.json` runs `npm run build:all` (Rust bake + WebAssembly + Next.js static export) and Vercel serves the result. Every push to `main` redeploys.
 - **GitHub Pages:** `.github/workflows/pages.yml` tests, builds with the repo name as `basePath`, and publishes `out/`. It also attaches the open dataset zip. Enable it under **Settings → Pages → Source: GitHub Actions**.
 
 ## Known gaps
