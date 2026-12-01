@@ -2,7 +2,7 @@
 // Geometry is produced by the Rust engine (crates/campus-core): either baked ahead of time
 // into data/<campus>/scene.bin, or built live in the browser by the WebAssembly build.
 import * as THREE from 'three';
-import { OrbitControls } from './vendor/OrbitControls.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 {
 const $ = (s) => document.querySelector(s);
